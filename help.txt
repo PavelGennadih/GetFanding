@@ -1,0 +1,15 @@
+🔥 Полезные команды на будущее:
+Когда начнёшь новый проект на другом компьютере:
+
+powershell
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+Когда установишь новый пакет:
+
+powershell
+pip freeze > requirements.txt
+Когда захочешь посмотреть, что установлено:
+
+powershell
+pip list
