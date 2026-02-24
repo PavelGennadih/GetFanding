@@ -1,73 +1,58 @@
 import requests
-import json
+import time
 from datetime import datetime, timedelta
 
-# --- НАСТРОЙКИ ---
-INSTRUMENT = "USDRUBF"
-# Даты можно сделать динамическими, например, брать последний год
-END_DATE = datetime.now().strftime("%Y-%m-%d")
-START_DATE = (datetime.now() - timedelta(days=365)).strftime("%Y-%m-%d")
-# ---
+print("Загрузка данных...")
 
-# 1. Загружаем данные из API MOEX
-print(f"Загружаем данные для {INSTRUMENT} с {START_DATE} по {END_DATE}...")
-url = f"https://iss.moex.com/iss/history/engines/futures/markets/forts/securities/{INSTRUMENT}.json"
-params = {
-    'from': START_DATE,
-    'till': END_DATE,
-    'iss.meta': 'off', # Отключаем метаданные для простоты
-    'iss.only': 'history',
-    'history.columns': 'TRADEDATE,SWAPRATE'
-}
+# Автоматически рассчитываем даты: год до сегодняшнего дня
+end_date = datetime.now()
+start_date = end_date - timedelta(days=730)
 
-response = requests.get(url, params=params)
-data = response.json()
+# Форматируем даты для запроса
+start_str = start_date.strftime('%Y-%m-%d')
+end_str = end_date.strftime('%Y-%m-%d')
 
-# 2. Извлекаем данные и генерируем строки для Pine Script
-pine_lines = []
-history_data = data['history']['data']
+print(f"Период: {start_str} - {end_str}")
 
-print(f"Найдено записей: {len(history_data)}")
-for row in history_data:
-    trade_date = row[0]  # Дата уже в формате ISO (ГГГГ-ММ-ДД)
-    swap_rate = row[1]   # Значение ставки
+all_data = []
+for start in range(0, 1000, 100):  # Максимум 10 страниц
+    url = f"https://iss.moex.com/iss/history/engines/futures/markets/forts/securities/USDRUBF.json"
+    params = {
+        'from': start_str,
+        'till': end_str,
+        'iss.meta': 'off',
+        'history.columns': 'TRADEDATE,SWAPRATE',
+        'start': start
+    }
     
-    # Создаем строку для Pine Script
-    # Используем timestamp с правильным форматом даты
-    pine_line = f'fundingRate := time == timestamp("{trade_date}") ? {swap_rate} : fundingRate'
-    pine_lines.append(pine_line)
+    print(f"Страница {start//100 + 1}...")
+    response = requests.get(url, params=params)
+    data = response.json()
+    
+    page_data = data['history']['data']
+    if not page_data:
+        break
+        
+    all_data.extend(page_data)
+    print(f"  +{len(page_data)} (всего: {len(all_data)})")
+    time.sleep(0.5)
 
-# 3. Формируем полный код индикатора
-pine_code = f"""//@version=5
-indicator("Funding Rate {INSTRUMENT} (Auto-updated)", overlay=false, max_lines_count=500)
+print(f"\nЗагружено: {len(all_data)} записей")
 
-// Данные автоматически обновлены: {datetime.now().strftime("%Y-%m-%d %H:%M")}
-// Источник: MOEX ISS
+# Генерируем код
+with open("USDRUBF_funding.pine", "w", encoding="utf-8") as f:
+    f.write("//@version=6\n")
+    f.write('indicator("Funding Rate USDRUBF", overlay=false)\n\n')
+    f.write("isDate(y,m,d) => year==y and month==m and dayofmonth==d\n")
+    f.write("var float fundingRate = 0.0\n\n")
+    
+    for row in all_data:
+        date, rate = row[0], row[1]
+        y, m, d = date.split('-')
+        f.write(f"if isDate({y}, {m}, {d})\n    fundingRate := {rate}\n")
+    
+    f.write("\nif na(fundingRate)\n    fundingRate := fundingRate[1]\n\n")
+    f.write("plot(fundingRate, color=color.orange, linewidth=2)\n")
+    f.write("hline(0)\n")
 
-fundingRate = float(na)
-
-// --- НАЧАЛО БЛОКА ДАННЫХ ---
-{chr(10).join(pine_lines)}
-// --- КОНЕЦ БЛОКА ДАННЫХ ---
-
-// График ставок
-plot(fundingRate, title="Funding Rate", color=color.orange, linewidth=2)
-hline(0, "Zero Line", color=color.gray, linestyle=hline.style_dashed)
-
-// Заливка области
-fill(plot(fundingRate, display=display.none), hline(0), 
-     color = fundingRate > 0 ? color.new(color.green, 85) : color.new(color.red, 85))
-
-// Отображение текущего значения
-if (barstate.islast)
-    label.new(bar_index, high, 
-        text="Today's Funding: " + str.tostring(fundingRate),
-        color=color.blue, textcolor=color.white, style=label.style_label_lower_right)
-"""
-
-# 4. Сохраняем код в файл
-with open(f'{INSTRUMENT}_funding_indicator.pine', 'w', encoding='utf-8') as f:
-    f.write(pine_code)
-
-print(f"Готово! Индикатор сохранен в файл: {INSTRUMENT}_funding_indicator.pine")
-print("Скопируйте содержимое этого файла в Pine Editor TradingView.")
+print("✅ Готово! Файл USDRUBF_funding.pine создан")
